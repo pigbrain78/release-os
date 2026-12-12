@@ -39,6 +39,7 @@ class ObservedCheck:
     mismatches: List[str] = field(default_factory=list)
     blind_spots: List[str] = field(default_factory=list)
     evidence: List[str] = field(default_factory=list)
+    verdict_dict: Optional[Dict[str, Any]] = None
     observed: bool = False
     observation_error: Optional[str] = None
     supplied_verdict: Optional[Dict[str, Any]] = None
@@ -132,4 +133,8 @@ def observe_check(
     observed.mismatches = list(verdict.mismatches)
     observed.blind_spots = list(verdict.blind_spots)
     observed.evidence = list(verdict.evidence)
+    # Full observed verdict, embedded in the check report so an
+    # attestation export rests on evidence Release OS observed
+    # itself — never on a supplied verdict file.
+    observed.verdict_dict = verdict.to_dict() if hasattr(verdict, "to_dict") else None
     return observed

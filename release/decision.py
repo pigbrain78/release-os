@@ -40,6 +40,7 @@ class CheckResult:
     reason: Optional[str] = None
     unknown_policy: str = "block"
     unknown_allowed: bool = False
+    witness_verdict: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -52,6 +53,7 @@ class CheckResult:
             "blind_spots": self.blind_spots,
             "reason": self.reason,
             "unknown_policy": self.unknown_policy,
+            "witness_verdict": self.witness_verdict,
         }
 
 
@@ -65,6 +67,7 @@ def decide_check(
     mismatches: Optional[List[str]] = None,
     blind_spots: Optional[List[str]] = None,
     now: Optional[datetime] = None,
+    witness_verdict: Optional[Dict[str, Any]] = None,
 ) -> CheckResult:
     """Decide one check from an observed Witness verdict.
 
@@ -82,6 +85,7 @@ def decide_check(
         mismatches=mismatches,
         blind_spots=blind_spots,
         unknown_policy=unknown_policy,
+        witness_verdict=witness_verdict,
     )
     if verdict is None:
         base.reason = "not observed: Witness could not be run for this check"

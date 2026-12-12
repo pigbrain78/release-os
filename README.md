@@ -80,6 +80,29 @@ Every check appends a `release_check` event to `releases.sqlite`
 (gitignored); the append is fail-soft — a ledger problem never
 suppresses the report and is named in it.
 
+## Attestation export (offline, unsigned)
+
+Check reports embed the full Witness verdict Release OS observed for
+each check. After a cleared check and a recorded human approval for
+the exact config hash, the three records export as one
+in-toto/SLSA-shaped attestation:
+
+```bash
+python -m release export-attestation release.json --out attestation.json
+python -m release verify-attestation attestation.json
+```
+
+Export refuses anything but a fresh Witness approve, a cleared
+check, and an approval resting on that check event for the same
+config hash. Verification is offline and semantic: tampering with
+the verdict, config digest, approval, check, or export timestamp
+fails, and deny/unknown/stale evidence cannot verify as releasable.
+The export is unsigned — no signing key, no transparency log, no
+network — so verification proves internal consistency and binding,
+not authorship. Anchor the attestation digest in a trusted ledger or
+commit to detect wholesale replacement. Export performs no release
+action.
+
 ## Release config format
 
 ```json
@@ -137,8 +160,9 @@ suppresses the report and is named in it.
 - `release/` — the package: `config` (load/hash/validate),
   `decision` (pure verdict→gate logic), `observer` (run Witness,
   in-process), `ledger` (NexusOne append, fail-soft check /
-  fail-closed approval, audit), `report`, `cli`.
-- `tests/` — 50 tests, including the 13 scenarios in DESIGN.md §7.
+  fail-closed approval, audit), `attestation` (unsigned offline
+  export/verify from the ledger), `report`, `cli`.
+- `tests/` — including the 13 scenarios in DESIGN.md §7.
 - `fixtures/honest_project/` — a real 2-test suite re-run by
   Witness for the honest-release scenarios.
 - `demo.py` — honest release clears, approval recorded, ledger

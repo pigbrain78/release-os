@@ -522,3 +522,16 @@ and writes only its own ledger event and its report.
 pushes, no merges, no TestFlight actions, no deployments, no
 code writes, no verdicts of its own, no trust scores — in v1,
 or by design.
+
+## 12. Attestation export (built 2026-12-12)
+
+After a cleared check and a recorded human approval for the exact
+config hash, `release export-attestation` emits the Witness verdict,
+release check, and approval as one unsigned in-toto/SLSA-shaped
+attestation (Witness OS `witness.attestation`), and
+`release verify-attestation` checks it offline. Check reports now
+embed the full observed Witness verdict per check so the export rests
+on evidence Release OS observed itself, never a supplied verdict.
+Export refuses anything but fresh approve + cleared + approval on
+that check event. The export performs no release action, signs
+nothing, and contacts no transparency log.
