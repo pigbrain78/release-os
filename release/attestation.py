@@ -2,10 +2,13 @@
 
 After a cleared check and a recorded human approval for the exact
 config hash, export the observed Witness verdict(s), the release
-check, and the approval as one unsigned in-toto/SLSA-shaped
-attestation (Witness OS ``witness.attestation``). Verification is
-offline. No signing key, no transparency log, no network, and no
-release action.
+check, and the approval as one in-toto/SLSA-shaped attestation
+(Witness OS ``witness.attestation``): unsigned v1 by default, signed
+v2 (Spike D local Ed25519 identity, key outside any repo) when a
+signer is given. Verification is offline and reports the signature
+mode (unsigned / signed-untrusted-key / signed-trusted). A signature
+proves key-holder export, not legal identity or verdict correctness.
+No transparency log, no network, and no release action.
 """
 
 from __future__ import annotations
@@ -59,6 +62,8 @@ def export_attestation(
     ledger_path: Optional[str] = None,
     max_age_seconds: float = 3600,
     exported_at: Optional[str] = None,
+    signer: Any = None,
+    signed_at: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Export from the ledger: latest approval + its cleared check.
 
@@ -103,6 +108,8 @@ def export_attestation(
         exported_at=exported_at,
         max_age_seconds=max_age_seconds,
         require_releasable=True,
+        signer=signer,
+        signed_at=signed_at,
     )
 
 
@@ -110,6 +117,8 @@ def verify_attestation_file(
     path: str,
     *,
     expected_config_sha256: Optional[str] = None,
+    trusted_registry: Any = None,
+    require_trusted_signature: bool = False,
 ) -> Tuple[Dict[str, Any], int]:
     import json
 
@@ -117,6 +126,8 @@ def verify_attestation_file(
     if not isinstance(data, dict):
         raise ValueError("attestation file must contain a JSON object")
     result = verify_attestation(
-        data, expected_config_sha256=expected_config_sha256
+        data, expected_config_sha256=expected_config_sha256,
+        trusted_registry=trusted_registry,
+        require_trusted_signature=require_trusted_signature,
     )
     return result, 0 if result["valid"] and result["releasable"] else 1

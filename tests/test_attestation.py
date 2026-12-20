@@ -74,3 +74,64 @@ def test_tampered_attestation_fails_verify(monkeypatch, tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["valid"] is False
     assert result["releasable"] is False
+
+
+def test_signed_export_verify_modes(monkeypatch, tmp_path, capsys):
+    """Spike D: signed v2 export; trusted only via the registry."""
+    import pytest
+
+    pytest.importorskip("cryptography", reason="optional identity extra absent")
+    from release.attestation import export_attestation, verify_attestation_file
+    from release.local_identity import (
+        ensure_local_identity, generate_identity, load_registry,
+        register_public_key,
+    )
+
+    cfg, ledger = _setup(monkeypatch, tmp_path, "approve")
+    assert main(["check", cfg, "--ledger", ledger]) == 0
+    assert main(["approve", cfg, "--approver", "Angela", "--ledger", ledger]) == 0
+    capsys.readouterr()
+
+    identity = generate_identity("tester")
+    att = export_attestation(cfg, ledger_path=ledger, signer=identity)
+    assert att["predicateType"].endswith("/v2")
+    assert att["predicate"]["unsigned"] is False
+    out = tmp_path / "signed.json"
+    out.write_text(json.dumps(att))
+
+    result, code = verify_attestation_file(str(out))
+    assert code == 0 and result["signatureMode"] == "signed-untrusted-key"
+
+    registry_path = tmp_path / "registry.json"
+    register_public_key(identity.public_key, "tester",
+                        registry_path=registry_path)
+    result, code = verify_attestation_file(
+        str(out), trusted_registry=load_registry(registry_path),
+        require_trusted_signature=True)
+    assert code == 0 and result["signatureMode"] == "signed-trusted"
+    assert result["signerFingerprint"] == identity.fingerprint
+
+    # Tamper after signing fails closed even with the trusted registry.
+    att["predicate"]["humanApproval"]["approver"] = "Mallory"
+    out.write_text(json.dumps(att))
+    result, code = verify_attestation_file(
+        str(out), trusted_registry=load_registry(registry_path))
+    assert code == 1 and result["valid"] is False
+    assert result["signatureMode"] == "signed-invalid"
+
+    # CLI --sign uses the env-pointed local identity, never a repo key.
+    key_path = tmp_path / "spike-d" / "identity.key"
+    cli_registry = tmp_path / "spike-d" / "registry.json"
+    ensure_local_identity("tester", key_path=key_path,
+                          registry_path=cli_registry)
+    monkeypatch.setenv("SPIKE_D_PRIVATE_KEY_FILE", str(key_path))
+    monkeypatch.delenv("SPIKE_D_PRIVATE_KEY_HEX", raising=False)
+    signed_out = tmp_path / "cli-signed.json"
+    assert main(["export-attestation", cfg, "--ledger", ledger,
+                 "--out", str(signed_out), "--sign"]) == 0
+    capsys.readouterr()
+    assert main(["verify-attestation", str(signed_out),
+                 "--registry", str(cli_registry),
+                 "--require-trusted"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["signatureMode"] == "signed-trusted"

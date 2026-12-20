@@ -3,8 +3,9 @@
     release check <config.json> [--ledger PATH] [--json] [--timeout SECONDS]
     release approve <config.json> --approver NAME [--ledger PATH] [--note TEXT]
     release audit-ledger [PATH]
-    release export-attestation <config.json> [--ledger PATH] [--out FILE]
+    release export-attestation <config.json> [--ledger PATH] [--out FILE] [--sign]
     release verify-attestation FILE [--config-sha256 HEX]
+            [--registry FILE] [--require-trusted]
 
 Exit codes:
   check:   0 = cleared for human approval; 1 = blocked; 2 = refused / error
@@ -34,6 +35,9 @@ from release.attestation import (
     verify_attestation_file,
 )
 from release.config import ConfigError, load_config
+from release.local_identity import (IdentityError, IdentityUnavailableError,
+                                    default_registry_path, load_identity,
+                                    load_registry)
 from release.decision import decide_check, decide_gate, decide_release
 from release.ledger import (
     append_event,
@@ -201,19 +205,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     ex = sub.add_parser(
         "export-attestation",
-        help="export verdict+check+approval as an unsigned offline attestation",
+        help="export verdict+check+approval as an offline attestation (unsigned v1, or signed v2 with --sign)",
     )
     ex.add_argument("config", help="release config JSON file")
     ex.add_argument("--ledger", help="release ledger path (default: releases.sqlite)")
     ex.add_argument("--out", help="write attestation JSON here instead of stdout")
     ex.add_argument("--max-age-seconds", type=float, default=3600)
+    ex.add_argument("--sign", action="store_true",
+                    help="sign as v2 with the local identity (~/.config/spike-d/)")
+    ex.add_argument("--signer-label", default="local-operator")
 
     va = sub.add_parser(
         "verify-attestation",
-        help="verify an unsigned attestation offline (exit 0 = valid and releasable)",
+        help="verify an attestation offline (exit 0 = valid and releasable)",
     )
     va.add_argument("attestation", help="attestation JSON file")
     va.add_argument("--config-sha256", help="expected exact release config sha-256")
+    va.add_argument("--registry", help="public-key registry JSON "
+                    "(default: ~/.config/spike-d/registry.json if present)")
+    va.add_argument("--require-trusted", action="store_true",
+                    help="fail unless signatureMode is signed-trusted")
     return p
 
 
@@ -241,28 +252,37 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if ok else 1
     if args.command == "export-attestation":
         try:
+            signer = load_identity(args.signer_label) if args.sign else None
             attestation = export_attestation(
                 args.config,
                 ledger_path=args.ledger,
                 max_age_seconds=args.max_age_seconds,
+                signer=signer,
             )
-        except (ConfigError, AttestationError, OSError, ValueError) as exc:
+        except (ConfigError, AttestationError, OSError, ValueError,
+                IdentityError, IdentityUnavailableError) as exc:
             print(f"Release OS v1 — attestation export refused: {exc}")
             return 1
         text = json.dumps(attestation, indent=2, sort_keys=True)
         if args.out:
             Path(args.out).write_text(text + "\n")
-            print(f"attestation written to {args.out} (releasable: true, unsigned)")
+            mode = "signed v2" if args.sign else "unsigned v1"
+            print(f"attestation written to {args.out} (releasable: true, {mode})")
         else:
             print(text)
         return 0
     if args.command == "verify-attestation":
         try:
+            registry = load_registry(args.registry) if args.registry else (
+                load_registry() if default_registry_path().exists() else None)
             result, code = verify_attestation_file(
                 args.attestation,
                 expected_config_sha256=args.config_sha256,
+                trusted_registry=registry,
+                require_trusted_signature=args.require_trusted,
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, IdentityError,
+                IdentityUnavailableError) as exc:
             print(f"Release OS v1 — attestation unreadable: {exc}")
             return 2
         print(json.dumps(result, indent=2, sort_keys=True))
