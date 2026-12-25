@@ -37,7 +37,10 @@ one produced by that call, at check time.
   `"unknown_policy": "allow"`, which the report names as an
   explicit risk — never a silent promotion.
 - **Stale blocks:** a verdict older than the check's
-  `max_age_seconds` (default 3600) blocks.
+  `max_age_seconds` (default 3600) blocks. Freshness must be
+  proven: a missing or malformed `checked_at`, or one more than
+  60s in the future (the clock-skew allowance), also blocks —
+  whatever the verdict kind, including `unknown_policy: "allow"`.
 - **Missing / not observed blocks.** A verdict JSON supplied
   alongside the config is recorded as supplied evidence only and
   **never** decides a gate. If the fresh Witness run cannot be

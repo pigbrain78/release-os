@@ -5,7 +5,13 @@ itself) and a check's config, decide pass / blocked. Precedence,
 pinned by test:
 
 - not observed (no verdict at all) blocks before anything else;
-- a stale approve blocks before any other consideration;
+- unproven freshness blocks before any other consideration: a
+  missing, malformed, stale (older than max_age_seconds), or
+  excessively future-dated checked_at is not a fresh verdict of any
+  kind. A small clock-skew allowance of
+  MAX_CLOCK_SKEW_SECONDS (60s) into the future is tolerated, since
+  the Witness run and this check may not share an exact clock;
+  beyond that, a future timestamp proves nothing about freshness;
 - a proven deny blocks (mismatch named);
 - unknown blocks unless the check explicitly sets
   unknown_policy "allow" — and then the allow is named as a risk.
@@ -16,6 +22,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+# How far into the future a verdict's checked_at may lie before it
+# stops counting as fresh evidence. Deliberately small: the Witness
+# verdict is observed in-process seconds before this decision, so
+# anything beyond minor clock skew is unproven freshness.
+MAX_CLOCK_SKEW_SECONDS = 60.0
 
 
 def _parse_time(value: str) -> Optional[datetime]:
@@ -90,16 +102,37 @@ def decide_check(
     if verdict is None:
         base.reason = "not observed: Witness could not be run for this check"
         return base
-    # Stale beats everything: an old approve is not a fresh approve.
-    observed_at = _parse_time(checked_at) if checked_at else None
-    if observed_at is not None:
-        age = (now - observed_at).total_seconds()
-        if age > max_age_seconds:
-            base.reason = (
-                f"stale verdict: checked_at {checked_at} is {age:.0f}s old, "
-                f"max age {max_age_seconds:.0f}s"
-            )
-            return base
+    # Freshness beats everything, and it must be proven, not assumed:
+    # an old approve is not a fresh approve, and neither is one whose
+    # timestamp is missing, malformed, or implausibly future-dated.
+    if checked_at is None or (isinstance(checked_at, str)
+                              and not checked_at.strip()):
+        base.reason = (
+            "missing checked_at: verdict freshness cannot be proven "
+            "without a timestamp"
+        )
+        return base
+    observed_at = _parse_time(checked_at)
+    if observed_at is None:
+        base.reason = (
+            f"malformed checked_at {checked_at!r}: verdict freshness "
+            "cannot be proven from an unparseable timestamp"
+        )
+        return base
+    age = (now - observed_at).total_seconds()
+    if age > max_age_seconds:
+        base.reason = (
+            f"stale verdict: checked_at {checked_at} is {age:.0f}s old, "
+            f"max age {max_age_seconds:.0f}s"
+        )
+        return base
+    if age < -MAX_CLOCK_SKEW_SECONDS:
+        base.reason = (
+            f"future-dated verdict: checked_at {checked_at} is "
+            f"{-age:.0f}s in the future, beyond the "
+            f"{MAX_CLOCK_SKEW_SECONDS:.0f}s clock-skew allowance"
+        )
+        return base
     if verdict == "approve":
         base.outcome = "pass"
         return base
