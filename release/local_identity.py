@@ -1,16 +1,32 @@
-"""Spike D local identity: one Ed25519 key, local only, no network.
+"""Release OS local identity: one Ed25519 key, local only, no network.
 
-Vendored identically into WitnessOS (``witness/local_identity.py``),
-ReleaseOS (``release/local_identity.py``) and SkillGate
-(``skill_gate/local_identity.py``) so each private repo stays
-self-contained; keep the three copies byte-identical.
+SEC-025 role separation: Release OS has its OWN signer identity,
+distinct from the shared Spike D identity WitnessOS/SkillGate use.
+This copy therefore deliberately diverges from the formerly
+byte-identical vendored copies: the default key is
+``~/.config/release-os/identity.key`` and the default registry is
+``~/.config/release-os/registry.json``. The legacy shared
+``~/.config/spike-d/`` key is never loaded by default, the legacy
+``SPIKE_D_*`` environment variables are ignored, and pointing the
+Release OS key path at the legacy shared key file is refused —
+copying/reusing that key would keep one identity able to act in
+every role. Migration: run ``release identity-init --label <name>``
+to mint a fresh distinct key + registry entry (never overwrites);
+do NOT copy the spike-d key. Historical attestations signed by the
+old shared key verify only when that old *public* registry is
+passed explicitly (``--registry ~/.config/spike-d/registry.json``).
+Signature domain separation is kept on top of key separation:
+approvals sign ``release-os-approval-v1`` (release/approval.py),
+attestations sign the Witness attestation domain, so a signature
+for one purpose never verifies for the other.
 
 The private key never lives in a repo. It is loaded from, in order:
-``SPIKE_D_PRIVATE_KEY_HEX`` (32-byte Ed25519 seed, hex), the file named
-by ``SPIKE_D_PRIVATE_KEY_FILE``, or ``~/.config/spike-d/identity.key``
-(hex seed, mode 600 inside a mode-700 directory). The public-key
-registry is ``~/.config/spike-d/registry.json`` (or
-``SPIKE_D_REGISTRY_FILE``): fingerprint -> {label, publicKeyHex,
+``RELEASE_OS_PRIVATE_KEY_HEX`` (32-byte Ed25519 seed, hex), the file
+named by ``RELEASE_OS_PRIVATE_KEY_FILE``, or
+``~/.config/release-os/identity.key`` (hex seed, mode 600 inside a
+mode-700 directory). The public-key registry is
+``~/.config/release-os/registry.json`` (or
+``RELEASE_OS_REGISTRY_FILE``): fingerprint -> {label, publicKeyHex,
 status, createdAt}. A fingerprint is the full sha256 hex of the raw
 32-byte public key.
 
@@ -35,10 +51,11 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 ALGORITHM = "ed25519"
-DEFAULT_DIR = Path.home() / ".config" / "spike-d"
-ENV_KEY_HEX = "SPIKE_D_PRIVATE_KEY_HEX"
-ENV_KEY_FILE = "SPIKE_D_PRIVATE_KEY_FILE"
-ENV_REGISTRY_FILE = "SPIKE_D_REGISTRY_FILE"
+DEFAULT_DIR = Path.home() / ".config" / "release-os"
+LEGACY_SHARED_DIR = Path.home() / ".config" / "spike-d"
+ENV_KEY_HEX = "RELEASE_OS_PRIVATE_KEY_HEX"
+ENV_KEY_FILE = "RELEASE_OS_PRIVATE_KEY_FILE"
+ENV_REGISTRY_FILE = "RELEASE_OS_REGISTRY_FILE"
 
 SIGNED_WARNING = (
     "signed attestation: signature proves the holder of the named key "
@@ -148,28 +165,36 @@ def default_key_path() -> Path:
     return Path(env).expanduser() if env else DEFAULT_DIR / "identity.key"
 
 
+def _refuse_legacy_shared_key(path: Path) -> None:
+    """SEC-025: the shared spike-d key must not become the Release
+    OS signer by pointing the env var at it. A fresh distinct key
+    (``release identity-init``) is the only migration."""
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        resolved = path.expanduser().absolute()
+    if resolved == (LEGACY_SHARED_DIR / "identity.key").resolve():
+        raise IdentityError(
+            "refusing to load the legacy shared spike-d identity key "
+            "as the Release OS signer (SEC-025 role separation); run "
+            "`release identity-init --label <name>` to mint a distinct "
+            "~/.config/release-os/identity.key — do not copy the old key")
+
+
 def default_registry_path() -> Path:
     env = os.environ.get(ENV_REGISTRY_FILE)
     return Path(env).expanduser() if env else DEFAULT_DIR / "registry.json"
 
 
-def load_identity(label: Optional[str] = None) -> LocalIdentity:
-    """Load from env hex, env file, or ~/.config/spike-d/identity.key.
-
-    Raises IdentityError when no key exists; never generates one
-    implicitly, so signing can never silently mint a fresh identity.
-    """
-    hex_seed = os.environ.get(ENV_KEY_HEX)
-    if hex_seed:
-        try:
-            return identity_from_seed(bytes.fromhex(hex_seed.strip()), label)
-        except ValueError as exc:
-            raise IdentityError(f"{ENV_KEY_HEX} is not valid hex seed") from exc
-    path = default_key_path()
+def _load_identity_from_path(path: Path,
+                             label: Optional[str] = None) -> LocalIdentity:
+    _refuse_legacy_shared_key(path)
     if not path.exists():
         raise IdentityError(
-            f"no local identity key at {path} and {ENV_KEY_HEX} unset; "
-            "run the explicit key ceremony (witness identity-init) first")
+            f"no Release OS identity key at {path} and {ENV_KEY_HEX} "
+            "unset; run the explicit key ceremony "
+            "(`release identity-init --label <name>`) first — it mints "
+            "a distinct release-os key, never the shared spike-d key")
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
         raise IdentityError(
@@ -180,6 +205,22 @@ def load_identity(label: Optional[str] = None) -> LocalIdentity:
     except ValueError as exc:
         raise IdentityError(f"identity key file {path} is not hex seed") from exc
     return identity_from_seed(seed, label)
+
+
+def load_identity(label: Optional[str] = None) -> LocalIdentity:
+    """Load from env hex, env file, or ~/.config/release-os/identity.key.
+
+    Raises IdentityError when no key exists; never generates one
+    implicitly, so signing can never silently mint a fresh identity,
+    and never falls back to the legacy shared spike-d key (SEC-025).
+    """
+    hex_seed = os.environ.get(ENV_KEY_HEX)
+    if hex_seed:
+        try:
+            return identity_from_seed(bytes.fromhex(hex_seed.strip()), label)
+        except ValueError as exc:
+            raise IdentityError(f"{ENV_KEY_HEX} is not valid hex seed") from exc
+    return _load_identity_from_path(default_key_path(), label)
 
 
 def load_registry(path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
@@ -235,13 +276,24 @@ def ensure_local_identity(label: str = "local-operator", *,
                           ) -> LocalIdentity:
     """Explicit key ceremony: create key+registry entry if absent.
 
-    Idempotent: an existing key file is loaded, never overwritten, and
-    its public half is (re-)registered under ``label``.
+    Idempotent: an existing key file is loaded (mode-checked),
+    never overwritten, and its public half is (re-)registered under
+    ``label`` — unless that fingerprint is already registered under
+    a different label, which refuses rather than silently renaming
+    an approver. Refuses the legacy shared spike-d key path.
     """
+    if key_path is None and os.environ.get(ENV_KEY_HEX):
+        raise IdentityError(
+            f"{ENV_KEY_HEX} is set; the file key ceremony would mint a "
+            "key the env seed then shadows — unset it and re-run "
+            "identity-init")
     path = Path(key_path).expanduser() if key_path else default_key_path()
+    _refuse_legacy_shared_key(path)
+    reg_path = (Path(registry_path).expanduser() if registry_path
+                else default_registry_path())
+    load_registry(reg_path)  # fail before minting if registry is malformed
     if path.exists():
-        identity = load_identity(label) if key_path is None else identity_from_seed(
-            bytes.fromhex(path.read_text().strip()), label)
+        identity = _load_identity_from_path(path, label)
     else:
         identity = generate_identity(label)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -252,6 +304,12 @@ def ensure_local_identity(label: str = "local-operator", *,
         finally:
             os.close(fd)
         os.chmod(path, 0o600)
+    existing = load_registry(reg_path).get(identity.fingerprint)
+    if isinstance(existing, dict) and existing.get("label") not in (None, label):
+        raise IdentityError(
+            f"key {identity.fingerprint[:16]}… is already registered "
+            f"as {existing.get('label')!r}; refusing to re-register it "
+            f"as {label!r}")
     register_public_key(identity.public_key, label,
                         registry_path=registry_path)
     return identity

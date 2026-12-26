@@ -13,7 +13,7 @@ from release.cli import main
 
 def _run(monkeypatch, tmp_path, kind="approve"):
     monkeypatch.setattr(
-        observer, "verify", lambda claim, timeout=300: fake_verdict(kind)
+        observer, "verify", lambda claim, timeout=300, **kwargs: fake_verdict(kind)
     )
     cfg = write_config(
         tmp_path / "release.json", release_config(checks=[check_spec()])

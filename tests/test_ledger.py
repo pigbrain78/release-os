@@ -21,6 +21,10 @@ def _check_payload(outcome, sha):
         "gates": [],
         "checked_at": "2026-12-09T00:00:00+00:00",
         "checker": "release-os v1",
+        "witness_execution": {
+            "isolated": True, "clean_checkout": True,
+            "mode": "isolated-clean-checkout", "legacy_opt_out": False,
+        },
     }
 
 
@@ -46,12 +50,19 @@ def test_latest_cleared_check_requires_cleared_and_same_hash(tmp_path):
     assert found is not None and found["seq"] == seq
 
 
-def test_audit_ok_with_linked_approval(tmp_path):
+def test_audit_ok_with_linked_approval(tmp_path, release_os_identity):
+    # SEC-026: the linked approval must also be authenticated by
+    # the registered Release OS key labelled "Angela".
+    from release.approval import sign_approval
+
     ledger = tmp_path / "r.sqlite"
     _, _, seq = append_event("release_check", _check_payload("cleared", "a" * 64), ledger)
     append_event(
         "release_approval",
-        {"config_sha256": "a" * 64, "check_event_seq": seq, "approver": "Angela"},
+        sign_approval(
+            {"config_sha256": "a" * 64, "check_event_seq": seq,
+             "approver": "Angela"},
+            release_os_identity["identity"]),
         ledger,
     )
     ok, detail = audit_ledger(ledger)

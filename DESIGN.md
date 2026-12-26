@@ -1,5 +1,18 @@
 # Release OS — Release Enforcer — Design
 
+> **Amendment (SEC-013/025/026 P0 fix):** where this design says the
+> approver's name is recorded claimed-not-proven and authentication
+> belongs elsewhere, it is superseded. Current defaults, fail-closed:
+> Witness re-runs are isolated (bubblewrap) in a clean checkout;
+> approval is signed by the distinct registered Release OS role key
+> (`~/.config/release-os/`, never the shared spike-d key) whose
+> registry label equals the approver; attestation export is signed
+> by that registered key and verification requires a trusted
+> signature plus authenticated approval and isolated-clean-checkout
+> evidence. Downgrades exist only as explicit labelled legacy
+> opt-out flags (never from the release config). See README.md and
+> `tests/test_security_p0.py`.
+
 Design only. Nothing in this document was built, installed, or run.
 Written 2026-12-09 from the Nebula agents review
 (`~/workspace/reviews/2026-12-09-nebula-agents.md`), the Witness OS

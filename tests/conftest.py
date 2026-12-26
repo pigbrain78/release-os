@@ -8,8 +8,34 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / "workspace" / "WitnessOS"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pytest  # noqa: E402
+
+from release.local_identity import ensure_local_identity  # noqa: E402
 from witness.verdict import build_verdict  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def release_os_identity(tmp_path_factory, monkeypatch):
+    """A throwaway registered Release OS key labelled "Angela".
+
+    Approval/export now require an authenticated registered key by
+    default (SEC-025/026); tests get an ephemeral one via the
+    RELEASE_OS_* env vars, never the operator's real key. Tests
+    for the unauthenticated path repoint the env vars at an empty
+    directory.
+    """
+    base = tmp_path_factory.mktemp("release-os-identity")
+    key_path = base / "identity.key"
+    registry_path = base / "registry.json"
+    identity = ensure_local_identity(
+        "Angela", key_path=key_path, registry_path=registry_path)
+    monkeypatch.setenv("RELEASE_OS_PRIVATE_KEY_FILE", str(key_path))
+    monkeypatch.setenv("RELEASE_OS_REGISTRY_FILE", str(registry_path))
+    monkeypatch.delenv("RELEASE_OS_PRIVATE_KEY_HEX", raising=False)
+    return {"identity": identity, "key_path": key_path,
+            "registry_path": registry_path}
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 HONEST_PROJECT = FIXTURES / "honest_project"
@@ -21,16 +47,18 @@ def fake_verdict(kind, *, checked_at=None, mismatches=None):
         return build_verdict(
             artifact_sha256="0" * 64,
             claimed={"tests": 2, "passed": 2},
-            observed={"tests": 2, "passed": 2},
-            evidence=["cmd: pytest -q (exit 0)"],
+            observed={"tests": 2, "passed": 2,
+                      "run_mode": "clean-checkout"},
+            evidence=["cmd: bwrap --unshare-net -- pytest -q (exit 0)"],
         )
     if kind == "deny":
         return build_verdict(
             artifact_sha256="0" * 64,
             claimed={"tests": 2, "passed": 2},
-            observed={"tests": 2, "passed": 1},
+            observed={"tests": 2, "passed": 1,
+                      "run_mode": "clean-checkout"},
             mismatches=mismatches or ["passed: claimed 2, observed 1"],
-            evidence=["cmd: pytest -q (exit 1)"],
+            evidence=["cmd: bwrap --unshare-net -- pytest -q (exit 1)"],
         )
     if kind == "unknown":
         return build_verdict(

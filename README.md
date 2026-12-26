@@ -31,6 +31,19 @@ Each configured check names a Witness claim. Release OS builds a
 `~/workspace/WitnessOS`. The verdict that decides the gate is the
 one produced by that call, at check time.
 
+- **Isolated clean checkout by default (SEC-013).** The Witness
+  re-run runs under bubblewrap isolation (no network, no real
+  home) in a clean checkout, and an approve verdict must carry
+  that evidence (`run_mode: clean-checkout` + the `bwrap` command)
+  or the check blocks. Downgrading needs the explicit caller/CLI
+  legacy flags `--allow-unisolated-witness-legacy` /
+  `--allow-in-place-witness-legacy`, is labelled
+  `legacy-opt-out: …` in the report and ledger, and is refused by
+  approval/audit/export/verify by default. The release config
+  cannot downgrade its own gates (such keys are refused). Note a
+  clean checkout tests the committed HEAD (or a temp copy outside
+  git), not uncommitted working-tree edits.
+
 - **Approve** is required to pass. **Deny** blocks, with the
   mismatch named.
 - **Unknown blocks by default.** A check may set
@@ -52,18 +65,39 @@ one produced by that call, at check time.
 ## The human-approval gate
 
 ```
+release identity-init --label X         → mint/register Release OS key (once)
 release check <config>                  → cleared or blocked
-release approve <config> --approver X   → ledger event, and nothing else
+release approve <config> --approver X   → signed ledger event, and nothing else
 ```
 
 `release approve` succeeds only if the ledger holds a
 `release_check` event for **this exact config hash** whose outcome
-was `cleared`. An edited config, a blocked check, or no check at
-all refuses approval (exit 1). The approval event records the
-approver's name (claimed, not proven), the config hash, and the
-check event's seq. Approval is a record only — no release action
-follows from it. The approval append is fail-closed: if the
-ledger cannot be written, the approval fails.
+was `cleared` under isolated clean-checkout witnessing. An edited
+config, a blocked/legacy check, or no check at all refuses
+approval (exit 1). **The approver is authenticated by default
+(SEC-026):** the approval payload is signed (domain
+`release-os-approval-v1`) with the distinct Release OS role key
+`~/.config/release-os/identity.key` (SEC-025 — not the shared
+`~/.config/spike-d/` key, which is never loaded and whose path is
+refused), and that key must be registered/active in
+`~/.config/release-os/registry.json` under a label exactly equal
+to `--approver`. No key, an unregistered key, or a name/label
+mismatch refuses approval (exit 2, nothing recorded). The only
+alternative is the explicit `--allow-unauthenticated-legacy`
+opt-out, labelled `unauthenticated-legacy` (claimed, not proven)
+and flagged by audit/export/verify by default. Approval is a
+record only — no release action follows from it. The approval
+append is fail-closed: if the ledger cannot be written, the
+approval fails.
+
+**Migration (SEC-025):** run `release identity-init --label <name>`
+once to mint a fresh distinct Release OS key + registry entry. Do
+**not** copy the old shared spike-d key — that would keep one
+identity acting in every role. `SPIKE_D_*` env vars are ignored;
+use `RELEASE_OS_PRIVATE_KEY_FILE` / `RELEASE_OS_REGISTRY_FILE` /
+`RELEASE_OS_PRIVATE_KEY_HEX` to relocate. Historical attestations
+signed by the old key verify only with its public registry passed
+explicitly (`--registry ~/.config/spike-d/registry.json`).
 
 ## Usage
 
@@ -72,10 +106,14 @@ ledger cannot be written, the approval fails.
 python -m release check release.json
 python -m release check release.json --json --ledger releases.sqlite
 
-# Record a named human's approval (only after a cleared check)
+# One-time: mint the distinct Release OS signer key for the approver
+python -m release identity-init --label Angela
+
+# Record an authenticated human approval (only after a cleared check)
 python -m release approve release.json --approver Angela
 
-# Audit the release ledger (chain + check→approval linkage)
+# Audit the release ledger (chain + linkage + approval
+# authentication + witness mode)
 python -m release audit-ledger releases.sqlite
 ```
 
@@ -83,7 +121,7 @@ Every check appends a `release_check` event to `releases.sqlite`
 (gitignored); the append is fail-soft — a ledger problem never
 suppresses the report and is named in it.
 
-## Attestation export (offline; unsigned v1, signed v2 Spike D)
+## Attestation export (offline; signed v2 trusted by default)
 
 Check reports embed the full Witness verdict Release OS observed for
 each check. After a cleared check and a recorded human approval for
@@ -91,28 +129,34 @@ the exact config hash, the three records export as one
 in-toto/SLSA-shaped attestation:
 
 ```bash
+# Signed v2 by the registered Release OS key is the default;
+# verification requires a trusted signature by default.
 python -m release export-attestation release.json --out attestation.json
 python -m release verify-attestation attestation.json
-# Signed v2: key ceremony is `witness identity-init` (WitnessOS);
-# the key lives in ~/.config/spike-d/, never in a repo.
-python -m release export-attestation release.json --sign --out attestation.json
-python -m release verify-attestation attestation.json --require-trusted
+# Explicit labelled legacy opt-outs (historical/unsigned evidence):
+python -m release export-attestation release.json --allow-unsigned-legacy --out attestation.json
+python -m release verify-attestation attestation.json --allow-untrusted-legacy
 ```
 
 Export refuses anything but a fresh Witness approve, a cleared
-check, and an approval resting on that check event for the same
-config hash. Verification is offline and semantic: tampering with
-the verdict, config digest, approval, check, or export timestamp
-fails, and deny/unknown/stale evidence cannot verify as releasable.
-Unsigned v1 proves internal consistency and binding, not authorship.
-Signed v2 (`--sign`, Spike D local Ed25519 identity in
-`release/local_identity.py`, vendored identically from WitnessOS;
-needs the optional `cryptography` package) reports `signatureMode`
-`unsigned` / `signed-untrusted-key` / `signed-trusted` /
-`signed-invalid`; `--require-trusted` fails closed on anything but a
-registered key. A signature proves key-holder export, not legal
-identity or verdict correctness. No transparency log, no network.
-Export performs no release action.
+isolated-clean-checkout check, and an authenticated approval
+resting on that check event for the same config hash, signed by a
+registered Release OS key. Verification is offline and semantic:
+tampering with the verdict, config digest, approval, check, or
+export timestamp fails, deny/unknown/stale evidence cannot verify
+as releasable, and the embedded approval authentication + witness
+mode are re-checked so signing legacy evidence cannot launder it.
+`signatureMode` is `unsigned` / `signed-untrusted-key` /
+`signed-trusted` / `signed-invalid`; anything but signed-trusted
+fails by default (`--require-trusted` is retained as an explicit
+no-op). Unsigned/untrusted/legacy evidence moves only under the
+labelled legacy opt-outs above. The Ed25519 identity code
+(`release/local_identity.py`, needs the optional `cryptography`
+package) now deliberately diverges from the WitnessOS/SkillGate
+copies for role separation (SEC-025), keeping signature domain
+separation on top. A signature proves key-holder export, not
+legal identity or verdict correctness. No transparency log, no
+network. Export performs no release action.
 
 ## Release config format
 
@@ -147,9 +191,12 @@ Export performs no release action.
   Witness twice; disagreement is `unknown`, which blocks by
   default. Recommended for `testflight` and production merges.
 - **Ledger of every check:** `release audit-ledger` re-verifies
-  the hash chain and the check→approval linkage — an approval
-  whose check event is missing, blocked, or for a different
-  config hash is a finding.
+  the hash chain, the check→approval linkage, approval
+  authentication, and cleared-check witness mode — an approval
+  whose check event is missing, blocked, legacy-witnessed, or for
+  a different config hash, or that is not authenticated by a
+  registered key, is a finding (legacy acceptances need their
+  explicit audit flags and are named in the detail).
 
 ## Honest limits
 
@@ -160,20 +207,31 @@ Export performs no release action.
 - Gates not in the config are **not checked** and are named as
   `not_configured` in the report — an omitted gate is visible,
   never silently safe.
-- The approver's name is recorded as claimed, not proven;
-  authentication belongs to the trust layer (Manus Prime), not
-  to the enforcer.
+- Approval authentication proves the holder of the registered
+  Release OS key approved the exact bytes and the local registry
+  labels that key with the approver's name — not legal identity.
+  One operator holding key + registry is still a single-operator
+  trust root; there is no separation-of-duties or transparency
+  log. The legacy opt-out approver name is claimed, not proven.
+- Isolation needs bubblewrap (`bwrap`) on the host; without it
+  the default check blocks rather than silently running
+  unisolated. A clean checkout tests committed HEAD, so
+  uncommitted changes are not what was witnessed.
 - Chain verification detects **later tampering** with a stored
   event; it does not prove the original event was truthful.
 
 ## Layout
 
 - `release/` — the package: `config` (load/hash/validate),
-  `decision` (pure verdict→gate logic), `observer` (run Witness,
-  in-process), `ledger` (NexusOne append, fail-soft check /
-  fail-closed approval, audit), `attestation` (offline export/verify from the ledger, unsigned v1 /
-  signed v2), `local_identity` (Spike D), `report`, `cli`.
-- `tests/` — including the 13 scenarios in DESIGN.md §7.
+  `decision` (pure verdict→gate logic), `observer` (run Witness
+  isolated + clean-checkout, in-process), `approval`
+  (authenticated approval signing/verification), `ledger`
+  (NexusOne append, fail-soft check / fail-closed approval,
+  audit), `attestation` (offline export/verify from the ledger,
+  signed-trusted by default), `local_identity` (distinct Release
+  OS role key), `report`, `cli`.
+- `tests/` — including the 13 scenarios in DESIGN.md §7 and the
+  SEC-013/025/026 P0 regressions in `test_security_p0.py`.
 - `fixtures/honest_project/` — a real 2-test suite re-run by
   Witness for the honest-release scenarios.
 - `demo.py` — honest release clears, approval recorded, ledger

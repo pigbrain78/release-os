@@ -53,6 +53,7 @@ class CheckResult:
     unknown_policy: str = "block"
     unknown_allowed: bool = False
     witness_verdict: Optional[Dict[str, Any]] = None
+    witness_execution: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -66,6 +67,7 @@ class CheckResult:
             "reason": self.reason,
             "unknown_policy": self.unknown_policy,
             "witness_verdict": self.witness_verdict,
+            "witness_execution": self.witness_execution,
         }
 
 
@@ -80,6 +82,8 @@ def decide_check(
     blind_spots: Optional[List[str]] = None,
     now: Optional[datetime] = None,
     witness_verdict: Optional[Dict[str, Any]] = None,
+    witness_execution: Optional[Dict[str, Any]] = None,
+    observation_error: Optional[str] = None,
 ) -> CheckResult:
     """Decide one check from an observed Witness verdict.
 
@@ -98,9 +102,14 @@ def decide_check(
         blind_spots=blind_spots,
         unknown_policy=unknown_policy,
         witness_verdict=witness_verdict,
+        witness_execution=witness_execution,
     )
     if verdict is None:
-        base.reason = "not observed: Witness could not be run for this check"
+        base.reason = (
+            "not observed: " + observation_error
+            if observation_error
+            else "not observed: Witness could not be run for this check"
+        )
         return base
     # Freshness beats everything, and it must be proven, not assumed:
     # an old approve is not a fresh approve, and neither is one whose

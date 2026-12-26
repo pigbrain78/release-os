@@ -14,8 +14,13 @@ def render_report(report: Dict[str, Any]) -> str:
         f"  destination: {report['destination']}",
         f"  config sha:  {report['config_sha256'][:16]}…",
         f"  outcome:     {report['outcome'].upper()}",
-        "",
     ]
+    execution = report.get("witness_execution") or {}
+    if execution:
+        lines.append(f"  witness:     {execution.get('mode')}")
+        if execution.get("legacy_opt_out"):
+            lines.append(f"  WARNING:     {execution.get('warning')}")
+    lines.append("")
     for gate in report["gates"]:
         lines.append(f"  gate {gate['gate']}: {gate['outcome']}")
         for check in gate["checks"]:

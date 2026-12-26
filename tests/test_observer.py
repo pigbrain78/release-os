@@ -15,7 +15,7 @@ from release.observer import observe_check
 
 
 def _verdict_fn(kind):
-    def run(claim, timeout=300):
+    def run(claim, timeout=300, **kwargs):
         return fake_verdict(kind)
 
     return run
@@ -60,7 +60,7 @@ def test_supplied_verdict_recorded_but_never_trusted(tmp_path):
 
 
 def test_witness_failure_is_not_observed():
-    def boom(claim, timeout=300):
+    def boom(claim, timeout=300, **kwargs):
         raise RuntimeError("witness crashed")
 
     spec = check_spec(claim={"artifact": str(HONEST_PROJECT / "test_honest.py")})
@@ -72,7 +72,7 @@ def test_witness_failure_is_not_observed():
 def test_second_witness_flag_uses_second_witness():
     seen = {}
 
-    def second(claim, timeout=300):
+    def second(claim, timeout=300, **kwargs):
         seen["called"] = True
         return fake_verdict("approve")
 

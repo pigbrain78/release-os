@@ -1,6 +1,9 @@
 """Demo: honest release clears, a deny blocks, approval is recorded.
 
-Runs for real: Witness OS re-runs the fixture suite. Exits 0.
+Runs for real: Witness OS re-runs the fixture suite isolated in a
+clean checkout (SEC-013), and approval is signed by an ephemeral
+registered Release OS demo key minted in the temp dir (SEC-025/026)
+— never the operator's real key. Exits 0.
 No release action is performed anywhere in this demo.
 """
 
@@ -15,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release.cli import run_approve, run_check  # noqa: E402
 from release.ledger import audit_ledger  # noqa: E402
+from release.local_identity import ensure_local_identity, load_registry  # noqa: E402
 from release.report import render_report  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "honest_project"
@@ -61,13 +65,20 @@ def main() -> int:
         print(render_report(report))
         assert code == 0 and report["outcome"] == "cleared"
 
-        print("\n== human approval ==")
-        result, code = run_approve(str(cfg), approver="Angela", ledger_path=ledger)
+        print("\n== human approval (authenticated, ephemeral demo key) ==")
+        demo_key = Path(tmp) / "release-os" / "identity.key"
+        demo_registry = Path(tmp) / "release-os" / "registry.json"
+        identity = ensure_local_identity(
+            "Angela", key_path=demo_key, registry_path=demo_registry)
+        registry = load_registry(demo_registry)
+        result, code = run_approve(
+            str(cfg), approver="Angela", ledger_path=ledger,
+            identity=identity, registry=registry)
         print(json.dumps(result, indent=2))
         assert code == 0
 
         print("\n== ledger audit ==")
-        ok, detail = audit_ledger(ledger)
+        ok, detail = audit_ledger(ledger, registry=registry)
         print(f"  {'OK' if ok else 'FINDING'}: {detail}")
         assert ok
 

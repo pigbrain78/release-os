@@ -22,6 +22,8 @@ Config format (JSON):
        "max_age_seconds": 3600,
        "unknown_policy": "block",
        "second_witness": false}
+      (witness runs isolated + clean-checkout by default; the config
+       cannot downgrade that — see release/observer.py SEC-013)
     ]}
   ],
   "expected_sha256": "<optional: sha-256 of the canonical config
@@ -126,6 +128,16 @@ def load_config(path: str | Path) -> Dict[str, Any]:
                     f"check {check.get('name')!r} must name a witness claim "
                     "with an 'artifact'"
                 )
+            for downgrade in ("isolated", "clean_checkout", "witness_mode",
+                              "allow_unisolated", "allow_in_place"):
+                if downgrade in check or downgrade in (check.get("claim") or {}):
+                    raise ConfigError(
+                        f"check {check['name']!r}: {downgrade!r} may not be "
+                        "set in the release config — isolated clean-checkout "
+                        "witnessing is the default and only the caller/CLI "
+                        "legacy opt-out flags may downgrade it, labelled "
+                        "(SEC-013); a config must not weaken its own gates"
+                    )
             policy = check.get("unknown_policy", "block")
             if policy not in ("block", "allow"):
                 raise ConfigError(

@@ -23,7 +23,7 @@ from release.ledger import audit_ledger, replay_events
 
 
 def _patch(monkeypatch, kind="approve", *, second=None):
-    def fake_verify(claim, timeout=300):
+    def fake_verify(claim, timeout=300, **kwargs):
         return fake_verdict(kind)
 
     monkeypatch.setattr(observer, "verify", fake_verify)
@@ -82,7 +82,7 @@ def test_4_missing_verdict_blocks_supplied_approve_does_not_rescue(
 
 
 def test_5_stale_verdict_blocks(monkeypatch, tmp_path):
-    def stale_verify(claim, timeout=300):
+    def stale_verify(claim, timeout=300, **kwargs):
         return stale_verdict("approve", age_seconds=7200)
 
     monkeypatch.setattr(observer, "verify", stale_verify)
@@ -105,7 +105,7 @@ def test_6a_tampered_config_refuses_before_any_check(monkeypatch, tmp_path):
     cfg = write_config(tmp_path / "release.json", cfg_obj)
     called = {}
 
-    def counting_verify(claim, timeout=300):
+    def counting_verify(claim, timeout=300, **kwargs):
         called["ran"] = True
         return fake_verdict("approve")
 
@@ -182,7 +182,7 @@ def test_10_second_witness_disagreement_blocks(monkeypatch, tmp_path):
     # Simulate the two Witness runs disagreeing: second_witness
     # returns unknown (the real second_witness does exactly this on
     # disagreement — see Witness OS witness.second_witness).
-    def disagree(claim, timeout=300):
+    def disagree(claim, timeout=300, **kwargs):
         return fake_verdict("unknown")
 
     monkeypatch.setattr(observer, "second_witness", disagree)
